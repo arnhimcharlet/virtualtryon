@@ -1,7 +1,10 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import type { User } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
 import Header from "@/components/Header";
+import AuthForm from "@/components/AuthForm";
 import UploadZone from "@/components/UploadZone";
 import ResultCard from "@/components/ResultCard";
 
@@ -10,13 +13,34 @@ const WEBHOOK_URL =
 const TIMEOUT_MS = 90000;
 
 export default function Home() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState("");
   const [image1, setImage1] = useState<File | null>(null);
   const [image2, setImage2] = useState<File | null>(null);
   const [preview1, setPreview1] = useState("");
   const [preview2, setPreview2] = useState("");
   const [resultUrl, setResultUrl] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const supabase = createClient();
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -25,6 +49,11 @@ export default function Home() {
       if (resultUrl) URL.revokeObjectURL(resultUrl);
     };
   }, [preview1, preview2, resultUrl]);
+
+  const handleLogout = useCallback(async () => {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+  }, []);
 
   const handleFileSelect1 = useCallback((file: File) => {
     setImage1(file);
@@ -61,7 +90,7 @@ export default function Home() {
   const handleSubmit = useCallback(async () => {
     if (!image1 || !image2) return;
 
-    setLoading(true);
+    setGenerating(true);
     setError("");
     setResultUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -126,15 +155,27 @@ export default function Home() {
         );
       }
     } finally {
-      setLoading(false);
+      setGenerating(false);
     }
   }, [image1, image2]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-white">
+        <div className="w-8 h-8 border-2 border-gray-300 border-t-black rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthForm onAuthSuccess={() => {}} />;
+  }
 
   const canGenerate = image1 !== null && image2 !== null;
 
   return (
     <>
-      <Header />
+      <Header user={user} onLogout={handleLogout} />
       <main className="flex-1 max-w-6xl mx-auto w-full px-6 pb-16">
         <div className="flex flex-col md:flex-row gap-8 mt-6">
           <UploadZone
@@ -159,16 +200,16 @@ export default function Home() {
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={!canGenerate || loading}
+            disabled={!canGenerate || generating}
             className="rounded-full bg-black text-white text-sm font-medium px-10 py-3 transition-all disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-80"
           >
-            {loading ? "Generating..." : "Generate"}
+            {generating ? "Generating..." : "Generate"}
           </button>
         </div>
 
         <ResultCard
           resultUrl={resultUrl}
-          loading={loading}
+          loading={generating}
           error={error}
           onRetry={handleSubmit}
         />
